@@ -1,0 +1,91 @@
+# pinn-satellite-state
+
+**Unofficial** implementation of "Physics-Informed Neural Networks for Satellite State Estimation" (Jacob Varey, Jessica D. Ruprecht, Michael Tierney, Ryan M. Sullenberger / IEEE Aerospace Conference 2024, arXiv:2403.19736).
+Not affiliated with the authors.
+
+This file is part of the public GitHub repository. Do not add anything here (or in any
+committed file) that should not be public:
+- personal information: names, email addresses, local paths, machine details beyond what
+  the README already states
+- secrets: API keys, tokens, passwords
+- private plans or correspondence (e.g. emails with the paper's authors)
+- raw evaluation outputs and downloaded datasets (`results/`, `data/` are git-ignored)
+- third-party content that cannot be redistributed
+
+Put private notes in `notes/`, which is git-ignored. At the start of a session, read the
+files in `notes/` if the directory exists.
+
+## 1. Paper summary
+- Problem: a near-equatorial GEO satellite with an unknown small continuous acceleration
+  (order 1e-8 km/s², about 10 m/s of total Δv over the arc). Estimate the state and the
+  acceleration from optical angles-only observations
+- Simulated data: two-body motion plus a random periodic thrust profile (period = one
+  orbit, inertial frame). One ground telescope, 30 RA/Dec measurements at random times
+  over 48 h, Gaussian noise 0.5 arcsec, no observations in daytime
+- Model: acceleration = two-body term + g(t, X), an MLP with 2 hidden layers of 100 units
+  and tanh (about 10k parameters). The trajectory is integrated with torchdiffeq and
+  differentiated end to end (neural ODE style); there is no collocation residual loss
+- Loss: mean squared RA/Dec residual. The initial state is re-estimated by batch least
+  squares every 100 steps (not a trained parameter)
+- Training: Adam, lr 3e-3, multiplied by 0.98 every 100 epochs, 20,000 epochs
+- Reported results (one scenario): fit residual RMS 1.00 arcsec vs 123 arcsec for the
+  best-fit physics-only model; propagation error +1 day 3.35 km / 0.384 m/s vs 397 km /
+  29.5 m/s; +5 days 164 km / 12.3 m/s vs 3860 km / 285 m/s. Thrust recovery is good in z,
+  weaker in x/y
+
+## 2. Decisions
+- PyTorch + torchdiffeq. **float64 everywhere** for the dynamics (arcsecond angles and
+  1e-8 km/s² accelerations). MPS has no float64, so run on CPU; CUDA (free services) for
+  batched ensembles if needed
+- Gaps in the paper (our choices, to revisit if the authors answer):
+  - Network input: use time (scaled to [0, 1]) and position/velocity scaled by GEO radius
+    and circular speed; output acceleration scaled by 1e-8 km/s²
+  - Thrust generator: sum of a few sinusoids per axis at harmonics of the orbital period,
+    random phases, amplitude chosen so that total Δv ≈ 10 m/s
+  - Sensor site, epochs and initial orbit: fix a site at mid latitude and a GEO orbit with
+    small inclination; record them in config files
+  - Integrator: dopri5 with rtol/atol 1e-10 / 1e-12 (check sensitivity)
+  - Initial-state update: Gauss–Newton batch least squares on the current dynamics,
+    every 100 epochs
+- Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
+  thrust, (c) EKF/UKF with process noise
+- Extensions (the contribution): Monte Carlo over many seeds, held-out observations to
+  detect overfitting, J2 / solar radiation pressure / luni-solar perturbations, several
+  sites. Batch scenarios with `torch.func.vmap` or stacked states
+- License: MIT. The paper is CC BY 4.0; still, do not copy figures
+
+## 3. Working rules
+- Ask before committing
+- Everything must run for free: CPU locally; CUDA only on free GPU services
+- Keep the paper's equation numbers in code comments
+- Every random scenario is reproducible from a seed and a config file
+
+## 4. Design
+```
+src/pinn_satellite_state/
+├── dynamics.py    # two-body (+ optional perturbations), thrust profiles, float64
+├── observe.py     # ground site, RA/Dec, noise, daylight gaps
+├── simulate.py    # scenario from a seed and config → truth + observations
+├── model.py       # MLP for the unmodelled acceleration; hybrid ODE right-hand side
+├── fit.py         # training loop, batch least squares for the initial state
+├── baselines.py   # physics-only fits, filters
+└── montecarlo.py  # batched runs, summary statistics
+```
+
+## 5. Plan
+| Step | Work | How to check |
+|---|---|---|
+| 1 | Dynamics and observation simulator | Two-body energy conserved to 1e-12; RA/Dec of a known orbit |
+| 2 | Scenario like the paper's (thrust ≈ 10 m/s, 30 obs / 48 h) | Plots of thrust and observations |
+| 3 | Physics-only best fit (baseline) | Residual RMS of order 100 arcsec, as in the paper |
+| 4 | Hybrid model and training | Residual RMS near the noise level (≈ 1 arcsec) |
+| 5 | Propagation error at +1 / +5 / +20 days | Table next to the paper's numbers |
+| 6 | Monte Carlo and held-out observations | Distribution of errors over seeds |
+| 7 | README with figures, banner and results | ― |
+
+## 6. Commands
+```
+uv sync
+uv run pytest -q
+uv run ruff check .
+```
