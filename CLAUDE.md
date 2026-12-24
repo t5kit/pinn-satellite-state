@@ -21,7 +21,8 @@ files in `notes/` if the directory exists.
   acceleration from optical angles-only observations
 - Simulated data: two-body motion plus a random periodic thrust profile (period = one
   orbit, inertial frame). One ground telescope, 30 RA/Dec measurements at random times
-  over 48 h, Gaussian noise 0.5 arcsec, no observations in daytime
+  over 48 h, day and night (the paper leaves out daytime outages), Gaussian noise
+  0.5 arcsec
 - Model: acceleration = two-body term + g(t, X), an MLP with 2 hidden layers of 100 units
   and tanh (about 10k parameters). The trajectory is integrated with torchdiffeq and
   differentiated end to end (neural ODE style); there is no collocation residual loss
@@ -44,7 +45,9 @@ files in `notes/` if the directory exists.
     random phases, amplitude chosen so that total Δv ≈ 10 m/s
   - Sensor site, epochs and initial orbit: fix a site at mid latitude and a GEO orbit with
     small inclination; record them in config files
-  - Integrator: dopri5 with rtol/atol 1e-10 / 1e-12 (check sensitivity)
+  - Daylight: observe day and night by default, as in the paper; night-only is an option
+  - Integrator: dopri5. rtol/atol 1e-13 / 1e-15 for the truth (energy conserved to 1e-12
+    over 48 h) and 1e-10 / 1e-12 for fitting (0.2 m, about 0.001 arcsec, over 48 h)
   - Initial-state update: Gauss–Newton batch least squares on the current dynamics,
     every 100 epochs
 - Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
@@ -64,7 +67,7 @@ files in `notes/` if the directory exists.
 ```
 src/pinn_satellite_state/
 ├── dynamics.py    # two-body (+ optional perturbations), thrust profiles, float64
-├── observe.py     # ground site, RA/Dec, noise, daylight gaps
+├── observe.py     # ground site, RA/Dec, noise, optional night-only mask
 ├── simulate.py    # scenario from a seed and config → truth + observations
 ├── model.py       # MLP for the unmodelled acceleration; hybrid ODE right-hand side
 ├── fit.py         # training loop, batch least squares for the initial state
