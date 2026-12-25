@@ -4,9 +4,10 @@ import pytest
 import torch
 
 from pinn_satellite_state.dynamics import (
-    FIT_TOL,
+    FIT,
     MU_EARTH,
-    TRUTH_TOL,
+    TRAIN,
+    TRUTH,
     elements_to_state,
     propagate,
     specific_energy,
@@ -35,10 +36,12 @@ def test_energy_is_conserved_to_1e_12():
     assert ((energy - energy[0]) / energy[0]).abs().max() < 1e-12
 
 
-@pytest.mark.parametrize(("tol", "max_error_km"), [(TRUTH_TOL, 1e-6), (FIT_TOL, 1e-3)])
-def test_matches_exact_kepler_solution(tol, max_error_km):
+@pytest.mark.parametrize(
+    ("integrator", "max_error_km"), [(TRUTH, 1e-6), (FIT, 1e-3), (TRAIN, 5e-3)]
+)
+def test_matches_exact_kepler_solution(integrator, max_error_km):
     times = torch.linspace(1000, 2 * DAY, 20, dtype=torch.float64)
-    xs = propagate(geo_state(), times, tol=tol)
+    xs = propagate(geo_state(), times, integrator=integrator)
     assert (xs - kepler_states(times))[:, :3].norm(dim=-1).max() < max_error_km
 
 

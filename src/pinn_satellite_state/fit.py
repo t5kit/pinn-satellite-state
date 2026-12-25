@@ -6,12 +6,8 @@ from datetime import datetime
 
 import torch
 
-from .dynamics import FIT_TOL, Acceleration, propagate, require_float64
-from .observe import EARTH_RATE, Site, observe, residuals_arcsec
-from .simulate import GEO_RADIUS
-
-# Position and velocity units that make the least-squares problem well conditioned.
-_SCALE = (GEO_RADIUS,) * 3 + (GEO_RADIUS * EARTH_RATE,) * 3
+from .dynamics import FIT, STATE_SCALE, Acceleration, Integrator, propagate, require_float64
+from .observe import Site, observe, residuals_arcsec
 
 
 @dataclass(frozen=True)
@@ -41,10 +37,11 @@ def residuals(
     x0: torch.Tensor,
     obs: Observations,
     extra: Acceleration | None = None,
-    tol: tuple[float, float] = FIT_TOL,
+    integrator: Integrator = FIT,
 ) -> torch.Tensor:
     """Residuals ``[N, 2]`` in arcsec of the trajectory that starts at ``x0`` (``[6]``)."""
-    predicted = observe(propagate(x0, obs.t, extra, tol=tol), obs.site, obs.epoch, obs.t)
+    x = propagate(x0, obs.t, extra, integrator=integrator)
+    predicted = observe(x, obs.site, obs.epoch, obs.t)
     return residuals_arcsec(obs.angles, predicted)
 
 
@@ -52,7 +49,7 @@ def residuals_and_jacobian(
     x0: torch.Tensor,
     obs: Observations,
     extra: Acceleration | None = None,
-    tol: tuple[float, float] = FIT_TOL,
+    integrator: Integrator = FIT,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Flattened residuals ``[2N]`` and their derivatives ``[2N, 6]`` with respect to ``x0``.
 
@@ -62,7 +59,8 @@ def residuals_and_jacobian(
     """
     m = 2 * len(obs.t)
     copies = x0.detach().expand(m, 6).clone().requires_grad_()
-    predicted = observe(propagate(copies, obs.t, extra, tol=tol), obs.site, obs.epoch, obs.t)
+    x = propagate(copies, obs.t, extra, integrator=integrator)
+    predicted = observe(x, obs.site, obs.epoch, obs.t)
     r = residuals_arcsec(obs.angles[:, None], predicted)  # [N, m, 2]
     own = r.transpose(1, 2).reshape(m, m).diagonal()
     (jacobian,) = torch.autograd.grad(own.sum(), copies)
@@ -74,7 +72,7 @@ def batch_least_squares(
     obs: Observations,
     extra: Acceleration | None = None,
     *,
-    tol: tuple[float, float] = FIT_TOL,
+    integrator: Integrator = FIT,
     max_iterations: int = 30,
 ) -> FitResult:
     """Fit the initial state (eq. 3) by Gauss-Newton with step halving; dynamics stay fixed.
@@ -85,17 +83,17 @@ def batch_least_squares(
     Check ``converged``: no exception is raised otherwise.
     """
     require_float64(guess=guess, angles=obs.angles)
-    scale = guess.new_tensor(_SCALE)
+    scale = guess.new_tensor(STATE_SCALE)
 
     def rms_at(x: torch.Tensor) -> float:
         with torch.no_grad():
-            return residuals(x, obs, extra, tol).square().mean().sqrt().item()
+            return residuals(x, obs, extra, integrator).square().mean().sqrt().item()
 
     x = guess.detach()
     history = [rms_at(x)]
     converged = False
     for _ in range(max_iterations):
-        r, jacobian = residuals_and_jacobian(x, obs, extra, tol)
+        r, jacobian = residuals_and_jacobian(x, obs, extra, integrator)
         step = -torch.linalg.lstsq(jacobian * scale, r[:, None]).solution[:, 0]
         change = (jacobian * scale @ step).square().mean().sqrt().item()
         if change < max(1e-4, 1e-5 * history[-1]):
@@ -106,7 +104,7 @@ def batch_least_squares(
         for halvings in range(12):
             candidate = x + step * scale * 0.5**halvings
             # A wild step can put the satellite inside the Earth, where integration fails.
-            if torch.linalg.vector_norm(candidate[:3]) < 0.5 * GEO_RADIUS:
+            if torch.linalg.vector_norm(candidate[:3]) < 0.5 * STATE_SCALE[0]:
                 continue
             rms = rms_at(candidate)
             if math.isfinite(rms) and rms < history[-1]:
@@ -116,4 +114,4 @@ def batch_least_squares(
         else:
             break  # no shorter step helps either
     with torch.no_grad():
-        return FitResult(x, residuals(x, obs, extra, tol), history, converged)
+        return FitResult(x, residuals(x, obs, extra, integrator), history, converged)

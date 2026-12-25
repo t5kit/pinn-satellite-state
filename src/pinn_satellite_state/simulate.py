@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .dynamics import MU_EARTH, TRUTH_TOL, PeriodicThrust, elements_to_state, propagate
+from .dynamics import MU_EARTH, TRUTH, PeriodicThrust, elements_to_state, propagate
 from .observe import (
     EARTH_RATE,
     Site,
@@ -98,7 +98,7 @@ class Scenario:
 
     def true_states(self, times: torch.Tensor) -> torch.Tensor:
         """True states ``[len(times), 6]``; the thrust goes on after the observations end."""
-        return propagate(self.x0, times, self.thrust, tol=TRUTH_TOL)
+        return propagate(self.x0, times, self.thrust, integrator=TRUTH)
 
 
 def _generator(seed: int, stream: str) -> torch.Generator:
@@ -150,7 +150,7 @@ def simulate(config: ScenarioConfig, seed: int) -> Scenario:
         duration=config.observations.duration_h * HOUR,
     )
     t_obs = observation_times(config, _generator(seed, "times"))
-    x = propagate(x0, t_obs, thrust, tol=TRUTH_TOL)
+    x = propagate(x0, t_obs, thrust, integrator=TRUTH)
 
     los = line_of_sight(x[..., :3], config.site, config.epoch, t_obs)
     if (az_el(los, config.site, config.epoch, t_obs)[..., 1] <= 0).any():

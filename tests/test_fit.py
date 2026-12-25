@@ -34,7 +34,7 @@ def test_recovers_the_true_state_without_thrust_and_noise():
     assert (guess - scenario.x0)[:3].norm() > 1  # km: the guess is not the answer
     fit = fit_physics_only(scenario)
     assert fit.converged and fit.rms < 0.01
-    # FIT_TOL allows position errors of 0.2 m over the arc.
+    # FIT allows position errors of 0.2 m over the arc.
     assert (fit.x0 - scenario.x0)[:3].norm() < 1e-2
     assert (fit.x0 - scenario.x0)[3:].norm() < 1e-6
 

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 import torch
 
-from pinn_satellite_state.dynamics import FIT_TOL, MU_EARTH, TRUTH_TOL, propagate
+from pinn_satellite_state.dynamics import FIT, MU_EARTH, TRUTH, propagate
 from pinn_satellite_state.observe import (
     ARCSEC,
     EARTH_RATE,
@@ -121,18 +121,18 @@ def test_gradient_reaches_the_initial_state():
     observed = observe(propagate(x0, t), SITE, EPOCH, t)
     start = x0 + f64(1, -2, 0.5, 1e-4, 1e-4, -1e-4)
 
-    def loss(x, tol):
-        predicted = observe(propagate(x, t, tol=tol), SITE, EPOCH, t)
+    def loss(x, integrator):
+        predicted = observe(propagate(x, t, integrator=integrator), SITE, EPOCH, t)
         return residuals_arcsec(observed, predicted).square().mean()
 
     x = start.clone().requires_grad_()
-    (grad,) = torch.autograd.grad(loss(x, FIT_TOL), x)
-    # The differences need TRUTH_TOL: with FIT_TOL, changes in the adaptive steps add noise
+    (grad,) = torch.autograd.grad(loss(x, FIT), x)
+    # The differences need TRUTH: with FIT, changes in the adaptive steps add noise
     # that swamps the small out-of-plane components.
     for k, step in enumerate([1e-1] * 3 + [1e-5] * 3):
         dx = torch.zeros(6, dtype=torch.float64)
         dx[k] = step
-        numeric = (loss(start + dx, TRUTH_TOL) - loss(start - dx, TRUTH_TOL)) / (2 * step)
+        numeric = (loss(start + dx, TRUTH) - loss(start - dx, TRUTH)) / (2 * step)
         assert grad[k].item() == pytest.approx(numeric.item(), rel=1e-4)
 
 

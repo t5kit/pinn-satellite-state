@@ -10,16 +10,30 @@ Equation numbers refer to Varey et al. (2024), arXiv:2403.19736.
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import torch
 from torchdiffeq import odeint
 
 MU_EARTH = 398600.4418  # km^3/s^2, WGS84
 
-# (rtol, atol). Over 48 h at GEO, the position error against the exact Kepler solution is
-# about 0.2 mm with TRUTH_TOL and 0.2 m (0.001 arcsec) with FIT_TOL.
-TRUTH_TOL = (1e-13, 1e-15)
-FIT_TOL = (1e-10, 1e-12)
+# GEO radius (km) and speed (km/s), rounded: units in which the state is of order one.
+STATE_SCALE = (42164.0,) * 3 + (3.0747,) * 3
+
+
+class Integrator(NamedTuple):
+    """An adaptive torchdiffeq method and its tolerances."""
+
+    method: str
+    rtol: float
+    atol: float
+
+
+# Position error at GEO over 48 h: about 0.2 mm, 0.2 m (0.001 arcsec) and 2 m (0.01 arcsec).
+# TRAIN needs less than half of the evaluations of FIT.
+TRUTH = Integrator("dopri5", 1e-13, 1e-15)
+FIT = Integrator("dopri5", 1e-10, 1e-12)
+TRAIN = Integrator("dopri8", 1e-10, 1e-12)
 
 # Acceleration added to the two-body term: (t, X) -> [..., 3] in km/s^2.
 Acceleration = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
@@ -59,7 +73,7 @@ def propagate(
     extra: Acceleration | None = None,
     *,
     t0: float = 0.0,
-    tol: tuple[float, float] = TRUTH_TOL,
+    integrator: Integrator = TRUTH,
     mu: float = MU_EARTH,
 ) -> torch.Tensor:
     """Integrate from the initial state ``x0`` (eq. 3) at ``t0``; differentiable.
@@ -73,12 +87,12 @@ def propagate(
     if times[0] < t0 or not bool((times[1:] > times[:-1]).all()):
         raise ValueError("times must be strictly increasing and not before t0")
 
-    rtol, atol = tol
     starts_at_t0 = bool(times[0] == t0)
     if starts_at_t0 and len(times) == 1:
         return x0.unsqueeze(0)
     grid = times if starts_at_t0 else torch.cat([times.new_tensor([t0]), times])
-    xs = odeint(make_rhs(extra, mu), x0, grid, rtol=rtol, atol=atol, method="dopri5")
+    method, rtol, atol = integrator
+    xs = odeint(make_rhs(extra, mu), x0, grid, rtol=rtol, atol=atol, method=method)
     return xs if starts_at_t0 else xs[1:]
 
 

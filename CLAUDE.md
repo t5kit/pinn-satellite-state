@@ -39,8 +39,10 @@ files in `notes/` if the directory exists.
   1e-8 km/s² accelerations). MPS has no float64, so run on CPU; CUDA (free services) for
   batched ensembles if needed
 - Gaps in the paper (our choices, to revisit if the authors answer):
-  - Network input: use time (scaled to [0, 1]) and position/velocity scaled by GEO radius
-    and circular speed; output acceleration scaled by 1e-8 km/s²
+  - Network input: time (scaled to [0, 1]) and position/velocity scaled by GEO radius
+    and circular speed, as in g(t, X); output acceleration scaled by 1e-8 km/s². Variant
+    without the time, for comparison: the time leaves its training range after the
+    observations
   - Thrust generator: sum of 3 harmonics of the orbital period per axis, Gaussian
     coefficients, scaled so that the integral of |a| over 48 h is 10 m/s. Of the forms
     tried, it is the simplest whose physics-only fit has errors like the paper's
@@ -50,7 +52,9 @@ files in `notes/` if the directory exists.
     are the closest to the paper's; it was chosen before any training
   - Daylight: observe day and night by default, as in the paper; night-only is an option
   - Integrator: dopri5. rtol/atol 1e-13 / 1e-15 for the truth (energy conserved to 1e-12
-    over 48 h) and 1e-10 / 1e-12 for fitting (0.2 m, about 0.001 arcsec, over 48 h)
+    over 48 h) and 1e-10 / 1e-12 for least squares (0.2 m, about 0.001 arcsec, over 48 h).
+    Network training uses dopri8 with 1e-10 / 1e-12 (2 m, 0.01 arcsec), which is 2-3 times
+    faster but too rough for the least squares to converge
   - Initial-state update: Gauss–Newton batch least squares on the current dynamics,
     every 100 epochs
 - Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
@@ -73,7 +77,8 @@ src/pinn_satellite_state/
 ├── observe.py     # ground site, RA/Dec, noise, optional night-only mask
 ├── simulate.py    # scenario from a seed and config → truth + observations
 ├── model.py       # MLP for the unmodelled acceleration; hybrid ODE right-hand side
-├── fit.py         # training loop, batch least squares for the initial state
+├── fit.py         # batch least squares for the initial state
+├── train.py       # training loop
 ├── baselines.py   # physics-only fits, filters
 ├── evaluate.py    # propagation errors after the observations
 └── montecarlo.py  # batched runs, summary statistics
@@ -99,4 +104,5 @@ uv run pytest -q
 uv run ruff check .
 uv run python scripts/plot_scenario.py --seed 0
 uv run python scripts/run_baseline.py --seeds 40
+uv run python scripts/train.py --seed 25   # about 1 h; --resume continues
 ```
