@@ -46,6 +46,8 @@ files in `notes/` if the directory exists.
     tried, it is the simplest whose physics-only fit has errors like the paper's
   - Sensor site, epoch and initial orbit: fictitious site at 35 N and a GEO satellite on the
     same meridian with small inclination, in `configs/paper_like.toml`
+  - Example seed for the first training runs: 25. Among seeds 0-39 its physics-only errors
+    are the closest to the paper's; it was chosen before any training
   - Daylight: observe day and night by default, as in the paper; night-only is an option
   - Integrator: dopri5. rtol/atol 1e-13 / 1e-15 for the truth (energy conserved to 1e-12
     over 48 h) and 1e-10 / 1e-12 for fitting (0.2 m, about 0.001 arcsec, over 48 h)
@@ -73,6 +75,7 @@ src/pinn_satellite_state/
 ├── model.py       # MLP for the unmodelled acceleration; hybrid ODE right-hand side
 ├── fit.py         # training loop, batch least squares for the initial state
 ├── baselines.py   # physics-only fits, filters
+├── evaluate.py    # propagation errors after the observations
 └── montecarlo.py  # batched runs, summary statistics
 configs/           # scenario settings (TOML)
 scripts/           # figures, written to results/
@@ -95,4 +98,5 @@ uv sync
 uv run pytest -q
 uv run ruff check .
 uv run python scripts/plot_scenario.py --seed 0
+uv run python scripts/run_baseline.py --seeds 40
 ```

@@ -22,6 +22,16 @@ been published; if it is, prefer it.
   observing geometries**, run as batched ensembles, and comparison with classical
   baselines (best-fit physics model, filters with process noise).
 
+## Scenarios
+
+`configs/paper_like.toml` describes a scenario like the paper's; a seed selects the thrust
+profile, the observation times and the noise. The paper does not give its orbit, site or
+thrust generator, so its numbers are not expected to be matched exactly.
+
+Results are reported over many seeds. Where a single example is shown, it is seed 25: among
+seeds 0-39, the one whose physics-only fit has errors closest to those in the paper. It was
+chosen before any network was trained.
+
 ## Install
 
 ```
