@@ -41,10 +41,11 @@ files in `notes/` if the directory exists.
 - Gaps in the paper (our choices, to revisit if the authors answer):
   - Network input: use time (scaled to [0, 1]) and position/velocity scaled by GEO radius
     and circular speed; output acceleration scaled by 1e-8 km/s²
-  - Thrust generator: sum of a few sinusoids per axis at harmonics of the orbital period,
-    random phases, amplitude chosen so that total Δv ≈ 10 m/s
-  - Sensor site, epochs and initial orbit: fix a site at mid latitude and a GEO orbit with
-    small inclination; record them in config files
+  - Thrust generator: sum of 3 harmonics of the orbital period per axis, Gaussian
+    coefficients, scaled so that the integral of |a| over 48 h is 10 m/s. Of the forms
+    tried, it is the simplest whose physics-only fit has errors like the paper's
+  - Sensor site, epoch and initial orbit: fictitious site at 35 N and a GEO satellite on the
+    same meridian with small inclination, in `configs/paper_like.toml`
   - Daylight: observe day and night by default, as in the paper; night-only is an option
   - Integrator: dopri5. rtol/atol 1e-13 / 1e-15 for the truth (energy conserved to 1e-12
     over 48 h) and 1e-10 / 1e-12 for fitting (0.2 m, about 0.001 arcsec, over 48 h)
@@ -73,6 +74,8 @@ src/pinn_satellite_state/
 ├── fit.py         # training loop, batch least squares for the initial state
 ├── baselines.py   # physics-only fits, filters
 └── montecarlo.py  # batched runs, summary statistics
+configs/           # scenario settings (TOML)
+scripts/           # figures, written to results/
 ```
 
 ## 5. Plan
@@ -91,4 +94,5 @@ src/pinn_satellite_state/
 uv sync
 uv run pytest -q
 uv run ruff check .
+uv run python scripts/plot_scenario.py --seed 0
 ```

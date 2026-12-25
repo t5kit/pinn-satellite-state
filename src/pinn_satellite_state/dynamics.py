@@ -7,7 +7,9 @@ resolves positions only to a few metres.
 Equation numbers refer to Varey et al. (2024), arXiv:2403.19736.
 """
 
+import math
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import torch
 from torchdiffeq import odeint
@@ -122,3 +124,45 @@ def elements_to_state(
     r = (a * (cos_e - e))[..., None] * p + (a * root * sin_e)[..., None] * q
     v = (-speed * sin_e)[..., None] * p + (speed * root * cos_e)[..., None] * q
     return torch.cat([r, v], dim=-1)
+
+
+@dataclass(frozen=True)
+class PeriodicThrust:
+    """Thrust acceleration ``a_T`` of eq. (4), periodic and fixed in the inertial frame.
+
+    Each axis is ``sum_k cos_k cos(2 pi k t / period) + sin_k sin(2 pi k t / period)`` for
+    ``k = 1..K``. The coefficients have shape ``[..., 3, K]``, in km/s^2.
+    """
+
+    cos: torch.Tensor
+    sin: torch.Tensor
+    period: float
+
+    def __call__(self, t: torch.Tensor, x: torch.Tensor | None = None) -> torch.Tensor:
+        """Acceleration ``[..., 3]`` at the scalar time ``t``; the state is not used."""
+        k = torch.arange(1, self.cos.shape[-1] + 1, dtype=self.cos.dtype, device=self.cos.device)
+        phase = 2 * math.pi * k * t / self.period
+        return (self.cos * torch.cos(phase) + self.sin * torch.sin(phase)).sum(-1)
+
+    def delta_v(self, duration: float, n: int = 4001) -> torch.Tensor:
+        """Integral of ``|a|`` from 0 to ``duration`` (km/s), by the trapezoidal rule."""
+        ts = torch.linspace(0, duration, n, dtype=self.cos.dtype, device=self.cos.device)
+        magnitude = torch.stack([torch.linalg.vector_norm(self(t), dim=-1) for t in ts])
+        return torch.trapezoid(magnitude, ts, dim=0)
+
+    @classmethod
+    def random(
+        cls,
+        generator: torch.Generator,
+        n_harmonics: int,
+        period: float,
+        delta_v: float,
+        duration: float,
+    ) -> "PeriodicThrust":
+        """Draw Gaussian coefficients and scale them to ``delta_v`` (km/s) over ``duration``.
+
+        The paper only says that the profile is random and periodic; this form is our choice.
+        """
+        cos, sin = torch.randn(2, 3, n_harmonics, generator=generator, dtype=torch.float64)
+        scale = delta_v / cls(cos, sin, period).delta_v(duration)
+        return cls(cos * scale, sin * scale, period)
