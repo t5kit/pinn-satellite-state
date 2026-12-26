@@ -2,12 +2,13 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 
 import torch
+from torch import nn
 
 from .dynamics import FIT, TRAIN
 from .fit import Observations, batch_least_squares, residuals
-from .model import ThrustNetwork
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,30 @@ class TrainConfig:
     decay: float = 0.98
     decay_every: int = 100
     refit_every: int = 100  # epochs between least-squares updates of the initial state
+
+
+class Problem(Protocol):
+    """What is trained: one scenario, or a batch of independent ones."""
+
+    def loss(self, x0: torch.Tensor, network: nn.Module) -> torch.Tensor:
+        """Scalar loss for fixed initial state(s)."""
+
+    def refit(self, x0: torch.Tensor, network: nn.Module) -> tuple[torch.Tensor, dict]:
+        """Updated initial state(s) for a fixed network, and ``rms`` and ``converged``."""
+
+
+@dataclass(frozen=True)
+class SingleScenario:
+    obs: Observations
+
+    def loss(self, x0: torch.Tensor, network: nn.Module) -> torch.Tensor:
+        return residuals(x0, self.obs, network, TRAIN).square().mean()
+
+    def refit(self, x0: torch.Tensor, network: nn.Module) -> tuple[torch.Tensor, dict]:
+        # Not TRAIN: its error changes the residuals by 1e-4 arcsec from one step to the next,
+        # which hides the convergence.
+        fit = batch_least_squares(x0, self.obs, network, integrator=FIT)
+        return fit.x0, {"rms": fit.rms, "converged": fit.converged}
 
 
 @dataclass
@@ -34,17 +59,9 @@ class TrainState:
     history: list[dict] = field(default_factory=list)
 
 
-def _refit(state: TrainState, network: ThrustNetwork, obs: Observations) -> None:
-    # Not TRAIN: its error changes the residuals by 1e-4 arcsec from one step to the next, which
-    # hides the convergence.
-    fit = batch_least_squares(state.x0, obs, network, integrator=FIT)
-    state.x0 = fit.x0
-    state.history.append({"epoch": state.epoch, "rms": fit.rms, "converged": fit.converged})
-
-
 def train(
-    network: ThrustNetwork,
-    obs: Observations,
+    network: nn.Module,
+    problem: Problem,
     state: TrainState,
     config: TrainConfig,
     on_refit: Callable[[TrainState], None] | None = None,
@@ -68,7 +85,8 @@ def train(
     def update_initial_state() -> None:
         if state.history and state.history[-1]["epoch"] == state.epoch:
             return  # resumed right after this update
-        _refit(state, network, obs)
+        state.x0, report = problem.refit(state.x0, network)
+        state.history.append({"epoch": state.epoch} | report)
         state.network = network.state_dict()
         state.optimizer = optimizer.state_dict()
         state.scheduler = scheduler.state_dict()
@@ -79,7 +97,7 @@ def train(
         if state.epoch % config.refit_every == 0:
             update_initial_state()
         optimizer.zero_grad()
-        residuals(state.x0, obs, network, TRAIN).square().mean().backward()
+        problem.loss(state.x0, network).backward()
         optimizer.step()
         scheduler.step()
         state.epoch += 1

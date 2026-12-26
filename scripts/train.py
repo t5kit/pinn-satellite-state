@@ -23,7 +23,7 @@ from pinn_satellite_state.fit import residuals
 from pinn_satellite_state.model import ThrustNetwork
 from pinn_satellite_state.observe import residuals_arcsec
 from pinn_satellite_state.simulate import HOUR, load_config, simulate
-from pinn_satellite_state.train import TrainConfig, TrainState, train
+from pinn_satellite_state.train import SingleScenario, TrainConfig, TrainState, train
 
 ROOT = Path(__file__).parents[1]
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
@@ -137,7 +137,8 @@ def main() -> None:
         if state.epoch % args.log_every == 0 or state.epoch == args.epochs:
             log(state)
 
-    state = train(network, observations(scenario), state, TrainConfig(epochs=args.epochs), on_refit)
+    problem = SingleScenario(observations(scenario))
+    state = train(network, problem, state, TrainConfig(epochs=args.epochs), on_refit)
 
     physics = fit_physics_only(scenario)
     with torch.no_grad():

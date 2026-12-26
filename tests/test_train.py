@@ -7,7 +7,7 @@ import torch
 from pinn_satellite_state.baselines import fit_physics_only, geostationary_guess, observations
 from pinn_satellite_state.model import ACCELERATION_SCALE, ThrustNetwork
 from pinn_satellite_state.simulate import HOUR, load_config, simulate
-from pinn_satellite_state.train import TrainConfig, TrainState, train
+from pinn_satellite_state.train import SingleScenario, TrainConfig, TrainState, train
 
 CONFIG = load_config(Path(__file__).parents[1] / "configs" / "paper_like.toml")
 SCENARIO = simulate(CONFIG, seed=25)
@@ -22,7 +22,7 @@ def network(inputs="time_state"):
 def run(config, state=None, on_refit=None):
     net = network()
     state = state or TrainState(geostationary_guess(CONFIG))
-    return train(net, observations(SCENARIO), state, config, on_refit), net
+    return train(net, SingleScenario(observations(SCENARIO)), state, config, on_refit), net
 
 
 @pytest.mark.parametrize(("inputs", "size"), [("time_state", 11_203), ("state", 11_103)])

@@ -41,8 +41,8 @@ files in `notes/` if the directory exists.
 - Gaps in the paper (our choices, to revisit if the authors answer):
   - Network input: time (scaled to [0, 1]) and position/velocity scaled by GEO radius
     and circular speed, as in g(t, X); output acceleration scaled by 1e-8 km/s². Variant
-    without the time, for comparison: the time leaves its training range after the
-    observations
+    without the time, g(X), for comparison: the time leaves its training range after the
+    observations. Over 40 seeds g(X) propagates much better; report both
   - Thrust generator: sum of 3 harmonics of the orbital period per axis, Gaussian
     coefficients, scaled so that the integral of |a| over 48 h is 10 m/s. Of the forms
     tried, it is the simplest whose physics-only fit has errors like the paper's
@@ -57,6 +57,11 @@ files in `notes/` if the directory exists.
     faster but too rough for the least squares to converge
   - Initial-state update: Gauss–Newton batch least squares on the current dynamics,
     every 100 epochs
+- Monte Carlo: seeds 0-39, both inputs, trained on all observations and without the last 6.
+  Initial weights use the scenario's seed. Stacked networks share the integration steps, so
+  results differ slightly from single runs
+- Stopping epoch: 20,000 as in the paper. Choosing it by the residual of the last 6
+  observations did not help the networks trained on all observations
 - Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
   thrust, (c) EKF/UKF with process noise
 - Extensions (the contribution): Monte Carlo over many seeds, held-out observations to
@@ -83,7 +88,8 @@ src/pinn_satellite_state/
 ├── evaluate.py    # propagation errors after the observations
 └── montecarlo.py  # batched runs, summary statistics
 configs/           # scenario settings (TOML)
-scripts/           # figures, written to results/
+scripts/           # runs and figures, written to results/
+docs/              # figures shown in the README
 ```
 
 ## 5. Plan
@@ -105,4 +111,7 @@ uv run ruff check .
 uv run python scripts/plot_scenario.py --seed 0
 uv run python scripts/run_baseline.py --seeds 40
 uv run python scripts/train.py --seed 25   # about 1 h; --resume continues
+uv run python scripts/run_montecarlo.py --seeds 40 --batch 20 --held-out 0 6 --workers 4
+                                           # about 12 h; the same command continues
+uv run python scripts/summarize.py         # after run_baseline.py and run_montecarlo.py
 ```
