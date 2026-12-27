@@ -101,6 +101,42 @@ def test_misspelled_key_is_an_error(tmp_path):
         load_config(path)
 
 
+@pytest.mark.parametrize("name", ["on_off", "other_period"])
+def test_other_thrusts(name, scenario):
+    config = load_config(CONFIG_PATH.with_name(f"{name}.toml"))
+    assert replace(config, thrust=CONFIG.thrust) == CONFIG  # only the thrust differs
+    other = simulate(config, seed=0)
+    assert torch.equal(other.t_obs, scenario.t_obs)
+    assert other.thrust.delta_v(48 * HOUR).item() == pytest.approx(0.010, rel=1e-9)
+    t = torch.tensor(12345.0, dtype=torch.float64)
+    a, later = other.thrust(t), other.thrust(t + GEO_PERIOD)
+    assert torch.allclose(later, a, rtol=1e-9, atol=0) == (name == "on_off")
+    again = other.thrust(t + config.thrust.period_orbits * GEO_PERIOD)
+    assert torch.allclose(again, a, rtol=1e-9, atol=0)
+
+
+def test_on_off_thrust_switches():
+    config = load_config(CONFIG_PATH.with_name("on_off.toml"))
+    thrust = simulate(config, seed=0).thrust
+    ts = torch.linspace(0, GEO_PERIOD, 1000, dtype=torch.float64)
+    ratio = torch.stack([thrust(t) for t in ts]) / thrust.amplitude
+    assert ratio.abs().max() <= 1 and (ratio.abs() > 0.99).double().mean() > 0.7
+    assert ratio.mean(0).abs().max() < 0.01
+
+
+def test_unknown_thrust_shape_is_an_error():
+    with pytest.raises(ValueError, match="shape"):
+        simulate(replace(CONFIG, thrust=replace(CONFIG.thrust, shape="square")), seed=0)
+
+
+def test_example_scenario_is_unchanged():
+    # The published results belong to these scenarios.
+    s = simulate(CONFIG, seed=25)
+    assert s.thrust.cos[0, 0].item() == pytest.approx(3.348984290852875e-08, rel=1e-9)
+    assert s.t_obs[0].item() == pytest.approx(1626.0081998505634, rel=1e-12)
+    assert s.angles_obs[-1, 0].item() == pytest.approx(1.6532285802860012, abs=1e-10)
+
+
 def test_config_values():
     assert CONFIG.epoch.utcoffset().total_seconds() == 0
     assert math.isclose(CONFIG.observations.duration_h, 48)

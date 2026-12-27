@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from pinn_satellite_state.baselines import geostationary_guess, observations
-from pinn_satellite_state.dynamics import FIT
+from pinn_satellite_state.dynamics import FIT, Thrust
 from pinn_satellite_state.evaluate import propagation_errors
 from pinn_satellite_state.fit import batch_least_squares, residuals, residuals_and_jacobian
 from pinn_satellite_state.model import ThrustNetwork
@@ -14,7 +14,7 @@ from pinn_satellite_state.montecarlo import (
     StackedNetworks,
     split_rms,
 )
-from pinn_satellite_state.simulate import HOUR, load_config, simulate
+from pinn_satellite_state.simulate import HOUR, load_config, random_thrust, simulate
 from pinn_satellite_state.train import SingleScenario, TrainConfig, TrainState, train
 
 CONFIG = load_config(Path(__file__).parents[1] / "configs" / "paper_like.toml")
@@ -109,3 +109,11 @@ def test_errors_equal_separate_ones():
             assert errors[f"pos_{d:g}d_km"][i].item() == pytest.approx(p, abs=0.02)
             assert errors[f"vel_{d:g}d_m_s"][i].item() == pytest.approx(v, abs=0.002)
     assert torch.allclose(errors["thrust_x"], torch.ones(2, dtype=torch.float64))
+
+
+@pytest.mark.parametrize("name", ["paper_like", "on_off", "other_period"])
+def test_stacked_thrusts_equal_separate_ones(name):
+    config = load_config(Path(__file__).parents[1] / "configs" / f"{name}.toml")
+    thrusts = [random_thrust(config, torch.Generator().manual_seed(seed)) for seed in SEEDS]
+    t = torch.tensor(5e4, dtype=torch.float64)
+    assert torch.equal(Thrust.stack(thrusts)(t), torch.stack([thrust(t) for thrust in thrusts]))

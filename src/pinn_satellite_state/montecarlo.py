@@ -12,7 +12,7 @@ from datetime import datetime
 import torch
 from torch import nn
 
-from .dynamics import FIT, STATE_SCALE, TRAIN, TRUTH, Integrator, PeriodicThrust, propagate
+from .dynamics import FIT, STATE_SCALE, TRAIN, TRUTH, Acceleration, Integrator, Thrust, propagate
 from .model import ACCELERATION_SCALE, ThrustNetwork
 from .observe import SECONDS_PER_DAY, Site, observe, residuals_arcsec
 from .simulate import HOUR, Scenario
@@ -158,17 +158,13 @@ class BatchTruth:
     ) -> None:
         end = scenarios[0].config.observations.duration_h * HOUR
         self.days = days
-        self.thrust = PeriodicThrust(
-            torch.stack([s.thrust.cos for s in scenarios]),
-            torch.stack([s.thrust.sin for s in scenarios]),
-            scenarios[0].thrust.period,
-        )
+        self.thrust = Thrust.stack([s.thrust for s in scenarios])
         self.t = torch.linspace(0, end, 200, dtype=torch.float64)
         self.later = torch.tensor([end + d * SECONDS_PER_DAY for d in days], dtype=torch.float64)
         x0 = torch.stack([s.x0 for s in scenarios])
         self.states = propagate(x0, self.later, self.thrust, integrator=TRUTH)
 
-    def errors(self, x0: torch.Tensor, network: nn.Module | None) -> dict[str, torch.Tensor]:
+    def errors(self, x0: torch.Tensor, network: Acceleration | None) -> dict[str, torch.Tensor]:
         """Errors ``[S]``: position (km), velocity (m/s), and thrust per axis over the
         observation span (RMS, relative to the RMS of the true thrust)."""
         with torch.no_grad():

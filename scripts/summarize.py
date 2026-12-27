@@ -1,6 +1,8 @@
 """Tables and figure of the Monte Carlo runs: errors next to the paper's, and early stopping.
 
-Reads results/montecarlo/*/log.csv and results/baseline.csv (from run_baseline.py).
+Reads montecarlo/*/log.csv (from run_montecarlo.py), baseline.csv and fourier.csv (from
+run_baseline.py) in the results directory. The paper's values are shown only for the default
+directory, which holds the scenarios like the paper's.
 """
 
 import argparse
@@ -16,8 +18,10 @@ import numpy as np
 
 ROOT = Path(__file__).parents[1]
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
-NAMES = {"physics": "Physics only", "time_state": "g(t, X)", "state": "g(X)"}
-COLORS = {"physics": "#257de0", "time_state": "#f47230", "state": "#00b894"}
+NAMES = {"physics": "Physics only", "fourier": "Fourier thrust",
+         "time_state": "g(t, X)", "state": "g(X)"}
+COLORS = {"physics": "#257de0", "time_state": "#f47230", "state": "#00b894",
+          "fourier": "#8e4ec6"}
 COLUMNS = {
     "rms_arcsec": "Residual RMS (arcsec)",
     "pos_1d_km": "+1 day (km)",
@@ -71,13 +75,14 @@ def early_stopping(runs: dict, full: dict, last: int) -> list[list[str]]:
     return lines
 
 
-def plot(groups: dict, path: Path) -> None:
+def plot(groups: dict, path: Path, paper: bool) -> None:
     plt.rcParams.update(
         {"font.size": 10, "text.color": INK, "axes.labelcolor": MUTED, "axes.edgecolor": GRID,
          "xtick.color": MUTED, "ytick.color": INK, "axes.titlesize": 11}
     )
     keys = ("rms_arcsec", "pos_1d_km", "pos_5d_km")
-    fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), sharey=True, layout="constrained")
+    size = (11, 1.2 + 0.8 * len(groups))
+    fig, axes = plt.subplots(1, 3, figsize=size, sharey=True, layout="constrained")
     jitter = np.random.default_rng(0)
     for ax, key in zip(axes, keys, strict=True):
         ax.set_xscale("log")
@@ -92,9 +97,10 @@ def plot(groups: dict, path: Path) -> None:
                     markeredgecolor="white", markeredgewidth=1)
             ax.plot([np.median(values)] * 2, [y - 0.32, y + 0.32], color=INK, linewidth=2,
                     label="median" if y == 0 else None)
-            paper = PAPER["physics" if name == "physics" else "network"][key]
-            ax.plot(paper, y, "D", color="white", markeredgecolor=INK, markeredgewidth=1.5,
-                    markersize=8, label="paper (one scenario)" if y == 0 else None)
+            if paper and name != "fourier":
+                value = PAPER["physics" if name == "physics" else "network"][key]
+                ax.plot(value, y, "D", color="white", markeredgecolor=INK, markeredgewidth=1.5,
+                        markersize=8, label="paper (one scenario)" if y == 0 else None)
         ax.set_title(COLUMNS[key], loc="left")
     axes[0].set_yticks(range(len(groups)), [NAMES[name] for name in groups])
     axes[0].invert_yaxis()
@@ -106,14 +112,16 @@ def plot(groups: dict, path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--runs", type=Path, default=ROOT / "results" / "montecarlo")
-    parser.add_argument("--baseline", type=Path, default=ROOT / "results" / "baseline.csv")
+    parser.add_argument("--results", type=Path, default=ROOT / "results")
     parser.add_argument("--epoch", type=int, default=20_000)
     args = parser.parse_args()
 
+    runs_dir = args.results / "montecarlo"
+    paper = args.results.resolve() == (ROOT / "results").resolve()
+
     # runs[held_out][inputs][seed][epoch] = row
     runs = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
-    for path in sorted(args.runs.glob("*/log.csv")):
+    for path in sorted(runs_dir.glob("*/log.csv")):
         for row in read(path):
             runs[int(row["held_out"])][row["inputs"]][int(row["seed"])][int(row["epoch"])] = row
     full = runs[0]
@@ -122,29 +130,37 @@ def main() -> None:
     seeds = sorted(set.intersection(*done.values())) if done else []
     text = []
     if seeds:
-        groups = {"physics": [r for r in read(args.baseline) if int(r["seed"]) in seeds]}
-        if len(groups["physics"]) != len(seeds):
-            parser.error(f"{args.baseline} does not cover all seeds: run run_baseline.py")
+        groups = {}
+        for name, file in (("physics", "baseline.csv"), ("fourier", "fourier.csv")):
+            groups[name] = [r for r in read(args.results / file) if int(r["seed"]) in seeds]
+            if len(groups[name]) != len(seeds):
+                parser.error(f"{file} does not cover all seeds: run run_baseline.py")
+            failed = sum(r["converged"] != "True" for r in groups[name])
+            if failed:
+                text.append(f"{NAMES[name]}: {failed} fits did not converge (included below).")
         groups |= {inputs: [full[inputs][s][args.epoch] for s in seeds] for inputs in done}
         rows = [["Paper, physics only"] + [number(PAPER["physics"][k]) if k in PAPER["physics"]
                                            else "-" for k in COLUMNS]]
         rows += [["Paper, network"] + [number(PAPER["network"][k]) if k in PAPER["network"]
                                        else "-" for k in COLUMNS]]
+        if not paper:
+            rows = []
         rows += [[NAMES[name]] + [spread([r[k] for r in group]) for k in COLUMNS]
                  for name, group in groups.items()]
         text += [f"## Errors after {args.epoch} epochs, {len(seeds)} scenarios",
                  "Median (10th to 90th percentile).", table(["", *COLUMNS.values()], rows)]
-        rows = [[NAMES[i]] + [spread([full[i][s][args.epoch][f"thrust_{a}"] for s in seeds])
-                              for a in "xyz"] for i in done]
+        rows = [[NAMES[i]] + [spread([r[f"thrust_{a}"] for r in groups[i]]) for a in "xyz"]
+                for i in groups if i != "physics"]
         text += ["## Thrust error relative to the true thrust (RMS)",
                  table(["", "x", "y", "z"], rows)]
-        if len(done) == 2:
-            pairs = [(full["time_state"][s][args.epoch], full["state"][s][args.epoch])
-                     for s in seeds]
-            wins = [f"{COLUMNS[k]}: {sum(b[k] < a[k] for a, b in pairs)} of {len(pairs)}"
-                    for k in COLUMNS]
-            text += ["## Scenarios in which g(X) is better than g(t, X)", "; ".join(wins)]
-        plot(groups, args.runs / "errors.png")
+        rows = [[f"{NAMES[a]} better than {NAMES[b]}"]
+                + [str(sum(p[k] < q[k] for p, q in zip(groups[a], groups[b], strict=True)))
+                   for k in COLUMNS]
+                for a, b in (("state", "time_state"), ("state", "physics"), ("state", "fourier"),
+                             ("time_state", "physics"), ("time_state", "fourier"),
+                             ("fourier", "physics")) if a in groups and b in groups]
+        text += [f"## Number of scenarios, of {len(seeds)}", table(["", *COLUMNS.values()], rows)]
+        plot(groups, runs_dir / "errors.png", paper)
     for held_out in sorted(k for k in runs if k):
         lines = early_stopping(runs[held_out], full, args.epoch)
         if lines:
@@ -152,9 +168,9 @@ def main() -> None:
                      table(["Network", "Trained on", "Error", f"At epoch {args.epoch}",
                             "At the chosen epoch", "Scenarios"], lines)]
     if not text:
-        parser.error(f"no runs in {args.runs} have reached epoch {args.epoch}")
+        parser.error(f"no runs in {runs_dir} have reached epoch {args.epoch}")
     result = "\n\n".join(text) + "\n"
-    (args.runs / "summary.md").write_text(result)
+    (runs_dir / "summary.md").write_text(result)
     print(result)
 
 

@@ -62,8 +62,13 @@ files in `notes/` if the directory exists.
   results differ slightly from single runs
 - Stopping epoch: 20,000 as in the paper. Choosing it by the residual of the last 6
   observations did not help the networks trained on all observations
-- Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
-  thrust, (c) EKF/UKF with process noise
+- Baselines: (a) best-fit two-body model, (b) best-fit model with a Fourier thrust (3
+  harmonics of the orbital period, prior 3e-8 km/s² per coefficient), (c) EKF/UKF with
+  process noise (not done)
+- Other thrusts, to test the baselines fairly: `configs/on_off.toml` (switches, repeats every
+  orbit) and `configs/other_period.toml` (period of 0.73 orbits), seeds 0-19 for networks
+- Finding: the Fourier fit beats both networks when the thrust repeats every orbit;
+  otherwise physics only predicts best. Say so wherever results are shown
 - Extensions (the contribution): Monte Carlo over many seeds, held-out observations to
   detect overfitting, J2 / solar radiation pressure / luni-solar perturbations, several
   sites. Batch scenarios with `torch.func.vmap` or stacked states
@@ -114,4 +119,6 @@ uv run python scripts/train.py --seed 25   # about 1 h; --resume continues
 uv run python scripts/run_montecarlo.py --seeds 40 --batch 20 --held-out 0 6 --workers 4
                                            # about 12 h; the same command continues
 uv run python scripts/summarize.py         # after run_baseline.py and run_montecarlo.py
+# Other thrusts: --config configs/on_off.toml --out results/on_off (run_baseline.py) or
+# results/on_off/montecarlo (run_montecarlo.py); then summarize.py --results results/on_off
 ```

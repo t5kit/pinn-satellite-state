@@ -1,4 +1,7 @@
-"""Physics-only fits over many seeds: a table of errors and the residuals of one seed."""
+"""Classical fits over many seeds: a table of errors and the physics-only residuals of one seed.
+
+Writes baseline.csv (physics only) and fourier.csv (with a Fourier series for the thrust).
+"""
 
 import argparse
 import csv
@@ -15,8 +18,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from pinn_satellite_state.baselines import fit_physics_only
-from pinn_satellite_state.evaluate import propagation_errors
+from pinn_satellite_state.baselines import fit_fourier, fit_physics_only
+from pinn_satellite_state.montecarlo import BatchTruth
 from pinn_satellite_state.simulate import HOUR, load_config, simulate
 
 ROOT = Path(__file__).parents[1]
@@ -26,15 +29,29 @@ PAPER = {"rms_arcsec": 123, "pos_1d_km": 397, "vel_1d_m_s": 29.5, "pos_5d_km": 3
          "vel_5d_m_s": 285}
 
 
-def run(seed: int, config_path: Path) -> dict:
+def run(job: tuple[str, int], config_path: Path) -> dict:
+    model, seed = job
     torch.set_num_threads(1)
     scenario = simulate(load_config(config_path), seed)
-    fit = fit_physics_only(scenario)
+    if model == "fourier":
+        fit = fit_fourier(scenario)
+        thrust = type(fit.thrust).stack([fit.thrust])
+    else:
+        fit, thrust = fit_physics_only(scenario), None
+    errors = BatchTruth([scenario]).errors(fit.x0[None], thrust)
     row = {"seed": seed, "converged": fit.converged, "rms_arcsec": fit.rms}
-    errors = propagation_errors(fit.x0, scenario)
-    for d, p, v in zip(errors.days, errors.position_km, errors.velocity_m_s, strict=True):
-        row |= {f"pos_{d:g}d_km": p, f"vel_{d:g}d_m_s": v}
-    return row
+    return row | {key: value.item() for key, value in errors.items()}
+
+
+def report(name: str, rows: list[dict]) -> None:
+    good = [row for row in rows if row["converged"]]
+    print(f"{name}: {len(good)} of {len(rows)} fits converged; statistics are over those")
+    if good:
+        print(f"{'':12}{'paper':>9}{'10 %':>9}{'median':>9}{'90 %':>9}")
+        for key in list(rows[0])[2:]:
+            low, median, high = np.percentile([row[key] for row in good], [10, 50, 90])
+            paper = PAPER.get(key, "-") if name == "baseline" else "-"
+            print(f"{key:12}{paper:>9}{low:9.2f}{median:9.2f}{high:9.2f}")
 
 
 def plot_residuals(config_path: Path, seed: int, out: Path) -> None:
@@ -64,7 +81,7 @@ def plot_residuals(config_path: Path, seed: int, out: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=ROOT / "configs" / "paper_like.toml")
     parser.add_argument("--seeds", type=int, default=40, help="run seeds 0 to SEEDS - 1")
     parser.add_argument("--plot-seed", type=int, default=25)
@@ -75,22 +92,17 @@ def main() -> None:
 
     context = multiprocessing.get_context("spawn")
     with ProcessPoolExecutor(args.workers, mp_context=context) as pool:
-        rows = list(pool.map(partial(run, config_path=args.config), range(args.seeds)))
-    with open(args.out / "baseline.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
-
-    good = [row for row in rows if row["converged"]]
-    print(f"{len(good)} of {len(rows)} fits converged; statistics are over those")
-    if good:
-        print(f"{'':12}{'paper':>9}{'10 %':>9}{'median':>9}{'90 %':>9}")
-        for key in list(rows[0])[2:]:
-            low, median, high = np.percentile([row[key] for row in good], [10, 50, 90])
-            print(f"{key:12}{PAPER.get(key, '-'):>9}{low:9.1f}{median:9.1f}{high:9.1f}")
+        for name in ("baseline", "fourier"):
+            jobs = [(name, seed) for seed in range(args.seeds)]
+            rows = list(pool.map(partial(run, config_path=args.config), jobs))
+            with open(args.out / f"{name}.csv", "w", newline="") as f:
+                writer = csv.DictWriter(f, rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+            report(name, rows)
 
     plot_residuals(args.config, args.plot_seed, args.out / f"baseline_seed{args.plot_seed}.png")
-    print(f"wrote baseline.csv and baseline_seed{args.plot_seed}.png to {args.out}")
+    print(f"wrote baseline.csv, fourier.csv and baseline_seed{args.plot_seed}.png to {args.out}")
 
 
 if __name__ == "__main__":

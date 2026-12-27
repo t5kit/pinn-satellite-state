@@ -1,0 +1,26 @@
+# As paper_like.toml, but the thrust does not repeat every orbit.
+
+epoch = 2024-03-20T00:00:00Z
+
+[site] # fictitious
+lat_deg = 35.0
+lon_deg = 0.0
+alt_km = 0.0
+
+[orbit] # near-equatorial, geosynchronous period (paper: GEO)
+lon_deg = 0.0 # mean longitude at the epoch
+inclination_deg = 0.05
+eccentricity = 1e-4
+raan_deg = 0.0
+argp_deg = 0.0
+
+[thrust] # inertial frame
+n_harmonics = 3
+period_orbits = 0.73 # not a simple fraction of the orbit
+delta_v_m_s = 10.0
+
+[observations]
+count = 30 # paper
+duration_h = 48.0 # paper
+noise_arcsec = 0.5 # paper
+night_only = false # paper: daytime outages left out

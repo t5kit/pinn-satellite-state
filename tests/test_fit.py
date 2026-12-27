@@ -4,10 +4,20 @@ from pathlib import Path
 import pytest
 import torch
 
-from pinn_satellite_state.baselines import fit_physics_only, geostationary_guess, observations
+from pinn_satellite_state.baselines import (
+    fit_fourier,
+    fit_physics_only,
+    geostationary_guess,
+    observations,
+)
 from pinn_satellite_state.evaluate import propagation_errors
-from pinn_satellite_state.fit import batch_least_squares, residuals, residuals_and_jacobian
-from pinn_satellite_state.simulate import GEO_RADIUS, load_config, simulate
+from pinn_satellite_state.fit import (
+    batch_least_squares,
+    fit_state_and_thrust,
+    residuals,
+    residuals_and_jacobian,
+)
+from pinn_satellite_state.simulate import GEO_PERIOD, GEO_RADIUS, load_config, simulate
 
 CONFIG = load_config(Path(__file__).parents[1] / "configs" / "paper_like.toml")
 
@@ -107,3 +117,35 @@ def test_propagation_errors():
     assert max(exact.position_km) < 0.1 and max(exact.velocity_m_s) < 0.01
     without_thrust = propagation_errors(scenario.x0, scenario)
     assert 1 < without_thrust.position_km[0] < GEO_RADIUS
+
+
+def test_thrust_and_state_are_recovered_without_noise():
+    scenario = scenario_with(noise=False)
+    fit = fit_state_and_thrust(
+        geostationary_guess(CONFIG),
+        observations(scenario),
+        period=GEO_PERIOD,
+        n_harmonics=3,
+        noise_arcsec=0.01,
+        thrust_sigma=1e-6,  # so wide that it hardly matters
+    )
+    assert fit.converged and fit.rms < 0.01
+    errors = propagation_errors(fit.x0, scenario, fit.thrust)
+    assert errors.position_km[0] < 0.5 and errors.position_km[1] < 5
+
+
+def test_fourier_fit_with_noise():
+    scenario = scenario_with()
+    fit = fit_fourier(scenario)
+    # 24 of the 60 degrees of freedom are fitted: 0.5 * sqrt(1 - 24 / 60) = 0.39 arcsec.
+    assert fit.converged and 0.25 < fit.rms < 0.55
+    errors = propagation_errors(fit.x0, scenario, fit.thrust)
+    physics = propagation_errors(fit_physics_only(scenario).x0, scenario)
+    assert errors.position_km[0] < 0.1 * physics.position_km[0]
+
+
+def test_narrow_prior_gives_the_physics_only_fit():
+    scenario = scenario_with()
+    fit = fit_fourier(scenario, n_harmonics=1, thrust_sigma=1e-14)
+    assert (fit.x0 - fit_physics_only(scenario).x0)[:3].norm() < 0.1  # km
+    assert fit.thrust.cos.abs().max() < 1e-12

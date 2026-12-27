@@ -9,9 +9,13 @@ Unofficial PyTorch implementation of
 This project is not affiliated with the authors. As far as we know, no official code has
 been published; if it is, prefer it.
 
-**Status: work in progress.** The simulator, the physics-only baseline, the network and a
-first Monte Carlo over 40 scenarios are done. Classical baselines that also model the
-thrust are not, so the results below do not show that a network is needed.
+**Status: work in progress.** The simulator, the network, a Monte Carlo over 40 scenarios
+and two least-squares baselines are done; filters are not.
+
+**In short:** we get errors of the same order as the paper's, but only without the time as a
+network input. With the simulated thrusts tried here, a network was never the best choice:
+when the thrust repeats every orbit, least squares with a Fourier series predicts better, and
+when it does not, no fitted thrust predicts better than ignoring the thrust.
 
 ## Goal
 
@@ -47,6 +51,7 @@ the 10th to 90th percentile in brackets; the paper's numbers are for its one sce
 | Paper, network | 1.00 | 3.35 | 164 |
 | Network g(t, X) | 1.88 (1.34 to 3.53) | 37.6 (13.2 to 113) | 980 (202 to 2549) |
 | Network g(X), without the time | 2.02 (1.14 to 3.93) | 5.1 (2.7 to 17.5) | 110 (14 to 453) |
+| Fourier thrust, least squares | 0.39 (0.35 to 0.45) | 0.84 (0.43 to 2.09) | 19 (6 to 62) |
 
 ![Errors in each of the 40 scenarios, next to the paper's values](docs/montecarlo_errors.png)
 
@@ -69,13 +74,50 @@ the 10th to 90th percentile in brackets; the paper's numbers are for its one sce
   141 km). But using the same epoch for the networks trained on all observations makes it
   worse (5.1 to 9.2 km).
 
-To reproduce (the second command takes about 12 h on a CPU with 4 processes; if it is
-stopped, the same command continues):
+### Is the network needed?
+
+The last row of the table fits the initial state and a Fourier series for the thrust (3
+harmonics per axis) together by least squares. Its error at +1 day is smaller than that of g(X)
+in 39 of 40 scenarios, and at +5 days in 36. The comparison favours it: it is told that the
+thrust repeats every orbit and roughly how large it is, and the simulated thrust has exactly
+this form. So we also tried two other thrusts with the same total delta-v, on 20 scenarios
+(seeds 0-19). Medians:
+
+| Thrust | Model | Residual RMS (arcsec) | Error at +1 day (km) | Error at +5 days (km) |
+| --- | --- | --- | --- | --- |
+| On/off, repeats every orbit | Physics only | 263 | 872 | 8840 |
+| | Fourier thrust | 0.41 | **1.2** | **36** |
+| | Network g(t, X) | 2.30 | 79 | 2769 |
+| | Network g(X) | 2.97 | 15 | 576 |
+| Repeats every 0.73 orbits | Physics only | 95 | **129** | **252** |
+| | Fourier thrust | 11.6 | 319 | 2427 |
+| | Network g(t, X) | 2.31 | 253 | 1492 |
+| | Network g(X) | 10.9 | 327 | 2935 |
+
+- **On/off thrust:** the Fourier series cannot represent it exactly, yet its error at +1 day
+  is smaller than that of both networks in all 20 scenarios.
+- **Thrust that does not repeat every orbit:** g(t, X) fits the observations best, and at +1
+  day it beats the Fourier series in 14 of 20 scenarios. But physics only is better than
+  g(t, X) in 13 of 20 at +1 day and in 19 of 20 at +5 days. **A small residual does not mean
+  a good prediction.**
+- Not tried: a Fourier series whose period is also estimated, other network settings, filters.
+
+### Reproduce
+
+Each `run_montecarlo.py` takes hours on a CPU: about 12 for the first with 4 processes, and
+about 7 for the other two when run at the same time. If one is stopped, the same command
+continues.
 
 ```
 uv run python scripts/run_baseline.py --seeds 40
 uv run python scripts/run_montecarlo.py --seeds 40 --batch 20 --held-out 0 6 --workers 4
 uv run python scripts/summarize.py
+
+# The other thrusts: on_off and other_period
+uv run python scripts/run_baseline.py --config configs/on_off.toml --out results/on_off
+uv run python scripts/run_montecarlo.py --config configs/on_off.toml \
+    --out results/on_off/montecarlo --seeds 20 --held-out 0 --workers 2
+uv run python scripts/summarize.py --results results/on_off
 ```
 
 ## Install

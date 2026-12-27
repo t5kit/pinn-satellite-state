@@ -9,7 +9,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .dynamics import MU_EARTH, TRUTH, PeriodicThrust, elements_to_state, propagate
+from .dynamics import (
+    MU_EARTH,
+    TRUTH,
+    OnOffThrust,
+    PeriodicThrust,
+    Thrust,
+    elements_to_state,
+    propagate,
+)
 from .observe import (
     EARTH_RATE,
     Site,
@@ -48,8 +56,12 @@ class OrbitConfig:
 
 @dataclass(frozen=True)
 class ThrustConfig:
+    """``n_harmonics`` is used only by the shape "harmonics", not by "on_off"."""
+
     n_harmonics: int
     delta_v_m_s: float
+    shape: str = "harmonics"
+    period_orbits: float = 1.0  # period of the thrust, in orbital periods
 
 
 @dataclass(frozen=True)
@@ -91,7 +103,7 @@ class Scenario:
     config: ScenarioConfig
     seed: int
     x0: torch.Tensor  # [6], true state at the epoch
-    thrust: PeriodicThrust
+    thrust: Thrust
     t_obs: torch.Tensor  # [N]
     angles_true: torch.Tensor  # [N, 2]
     angles_obs: torch.Tensor  # [N, 2]
@@ -139,16 +151,25 @@ def observation_times(config: ScenarioConfig, generator: torch.Generator) -> tor
     raise ValueError("almost no night-time at this site during the observation span")
 
 
+def random_thrust(config: ScenarioConfig, generator: torch.Generator) -> Thrust:
+    """Random thrust profile of the configured shape, period and total delta-v."""
+    thrust = config.thrust
+    settings = {
+        "period": thrust.period_orbits * GEO_PERIOD,
+        "delta_v": thrust.delta_v_m_s / 1000,
+        "duration": config.observations.duration_h * HOUR,
+    }
+    if thrust.shape == "harmonics":
+        return PeriodicThrust.random(generator, thrust.n_harmonics, **settings)
+    if thrust.shape == "on_off":
+        return OnOffThrust.random(generator, **settings)
+    raise ValueError(f"unknown thrust shape {thrust.shape!r}")
+
+
 def simulate(config: ScenarioConfig, seed: int) -> Scenario:
     """Simulate the scenario of ``config`` that belongs to ``seed``."""
     x0 = initial_state(config)
-    thrust = PeriodicThrust.random(
-        _generator(seed, "thrust"),
-        n_harmonics=config.thrust.n_harmonics,
-        period=GEO_PERIOD,
-        delta_v=config.thrust.delta_v_m_s / 1000,
-        duration=config.observations.duration_h * HOUR,
-    )
+    thrust = random_thrust(config, _generator(seed, "thrust"))
     t_obs = observation_times(config, _generator(seed, "times"))
     x = propagate(x0, t_obs, thrust, integrator=TRUTH)
 

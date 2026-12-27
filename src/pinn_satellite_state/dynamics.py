@@ -8,8 +8,8 @@ Equation numbers refer to Varey et al. (2024), arXiv:2403.19736.
 """
 
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, fields, replace
 from typing import NamedTuple
 
 import torch
@@ -140,8 +140,37 @@ def elements_to_state(
     return torch.cat([r, v], dim=-1)
 
 
+class Thrust:
+    """A thrust acceleration ``a_T(t)`` of eq. (4) in the inertial frame, km/s^2.
+
+    Subclasses are dataclasses; their tensors may have leading batch dimensions.
+    """
+
+    def __call__(self, t: torch.Tensor, x: torch.Tensor | None = None) -> torch.Tensor:
+        """Acceleration ``[..., 3]`` at the scalar time ``t``; the state is not used."""
+        raise NotImplementedError
+
+    def delta_v(self, duration: float, n: int = 4001) -> torch.Tensor:
+        """Integral of ``|a|`` from 0 to ``duration`` (km/s), by the trapezoidal rule."""
+        ts = torch.linspace(0, duration, n, dtype=torch.float64)
+        magnitude = torch.stack([torch.linalg.vector_norm(self(t), dim=-1) for t in ts])
+        return torch.trapezoid(magnitude, ts, dim=0)
+
+    @classmethod
+    def stack(cls, thrusts: Sequence["Thrust"]) -> "Thrust":
+        """Batch of thrusts of one kind; settings that are not tensors must be equal."""
+        merged = {}
+        for field in fields(thrusts[0]):
+            values = [getattr(thrust, field.name) for thrust in thrusts]
+            if isinstance(values[0], torch.Tensor):
+                merged[field.name] = torch.stack(values)
+            elif any(value != values[0] for value in values):
+                raise ValueError(f"the thrusts differ in {field.name}")
+        return replace(thrusts[0], **merged)
+
+
 @dataclass(frozen=True)
-class PeriodicThrust:
+class PeriodicThrust(Thrust):
     """Thrust acceleration ``a_T`` of eq. (4), periodic and fixed in the inertial frame.
 
     Each axis is ``sum_k cos_k cos(2 pi k t / period) + sin_k sin(2 pi k t / period)`` for
@@ -157,12 +186,6 @@ class PeriodicThrust:
         k = torch.arange(1, self.cos.shape[-1] + 1, dtype=self.cos.dtype, device=self.cos.device)
         phase = 2 * math.pi * k * t / self.period
         return (self.cos * torch.cos(phase) + self.sin * torch.sin(phase)).sum(-1)
-
-    def delta_v(self, duration: float, n: int = 4001) -> torch.Tensor:
-        """Integral of ``|a|`` from 0 to ``duration`` (km/s), by the trapezoidal rule."""
-        ts = torch.linspace(0, duration, n, dtype=self.cos.dtype, device=self.cos.device)
-        magnitude = torch.stack([torch.linalg.vector_norm(self(t), dim=-1) for t in ts])
-        return torch.trapezoid(magnitude, ts, dim=0)
 
     @classmethod
     def random(
@@ -180,3 +203,31 @@ class PeriodicThrust:
         cos, sin = torch.randn(2, 3, n_harmonics, generator=generator, dtype=torch.float64)
         scale = delta_v / cls(cos, sin, period).delta_v(duration)
         return cls(cos * scale, sin * scale, period)
+
+
+@dataclass(frozen=True)
+class OnOffThrust(Thrust):
+    """Each axis switches between ``+amplitude`` and ``-amplitude`` every half period.
+
+    The switches are smoothed, ``tanh(8 sin(...))``, to keep the integration accurate.
+    ``amplitude`` (km/s^2) and ``phase`` (radians) have shape ``[..., 3]``.
+    """
+
+    amplitude: torch.Tensor
+    phase: torch.Tensor
+    period: float
+
+    def __call__(self, t: torch.Tensor, x: torch.Tensor | None = None) -> torch.Tensor:
+        """Acceleration ``[..., 3]`` at the scalar time ``t``; the state is not used."""
+        angle = 2 * math.pi * t / self.period + self.phase
+        return self.amplitude * torch.tanh(8 * torch.sin(angle))
+
+    @classmethod
+    def random(
+        cls, generator: torch.Generator, period: float, delta_v: float, duration: float
+    ) -> "OnOffThrust":
+        """Draw amplitudes within a factor of two of each other, and phases; scale as above."""
+        u, v = torch.rand(2, 3, generator=generator, dtype=torch.float64)
+        amplitude, phase = 0.5 + 0.5 * u, 2 * math.pi * v
+        scale = delta_v / cls(amplitude, phase, period).delta_v(duration)
+        return cls(amplitude * scale, phase, period)
