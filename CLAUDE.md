@@ -21,7 +21,8 @@ files in `notes/` if the directory exists.
   acceleration from optical angles-only observations
 - Simulated data: two-body motion plus a random periodic thrust profile (period = one
   orbit, inertial frame). One ground telescope, 30 RA/Dec measurements at random times
-  over 48 h, Gaussian noise 0.5 arcsec, no observations in daytime
+  over 48 h, day and night (the paper leaves out daytime outages), Gaussian noise
+  0.5 arcsec
 - Model: acceleration = two-body term + g(t, X), an MLP with 2 hidden layers of 100 units
   and tanh (about 10k parameters). The trajectory is integrated with torchdiffeq and
   differentiated end to end (neural ODE style); there is no collocation residual loss
@@ -38,17 +39,36 @@ files in `notes/` if the directory exists.
   1e-8 km/s² accelerations). MPS has no float64, so run on CPU; CUDA (free services) for
   batched ensembles if needed
 - Gaps in the paper (our choices, to revisit if the authors answer):
-  - Network input: use time (scaled to [0, 1]) and position/velocity scaled by GEO radius
-    and circular speed; output acceleration scaled by 1e-8 km/s²
-  - Thrust generator: sum of a few sinusoids per axis at harmonics of the orbital period,
-    random phases, amplitude chosen so that total Δv ≈ 10 m/s
-  - Sensor site, epochs and initial orbit: fix a site at mid latitude and a GEO orbit with
-    small inclination; record them in config files
-  - Integrator: dopri5 with rtol/atol 1e-10 / 1e-12 (check sensitivity)
+  - Network input: time (scaled to [0, 1]) and position/velocity scaled by GEO radius
+    and circular speed, as in g(t, X); output acceleration scaled by 1e-8 km/s². Variant
+    without the time, g(X), for comparison: the time leaves its training range after the
+    observations. Over 40 seeds g(X) propagates much better; report both
+  - Thrust generator: sum of 3 harmonics of the orbital period per axis, Gaussian
+    coefficients, scaled so that the integral of |a| over 48 h is 10 m/s. Of the forms
+    tried, it is the simplest whose physics-only fit has errors like the paper's
+  - Sensor site, epoch and initial orbit: fictitious site at 35 N and a GEO satellite on the
+    same meridian with small inclination, in `configs/paper_like.toml`
+  - Example seed for the first training runs: 25. Among seeds 0-39 its physics-only errors
+    are the closest to the paper's; it was chosen before any training
+  - Daylight: observe day and night by default, as in the paper; night-only is an option
+  - Integrator: dopri5. rtol/atol 1e-13 / 1e-15 for the truth (energy conserved to 1e-12
+    over 48 h) and 1e-10 / 1e-12 for least squares (0.2 m, about 0.001 arcsec, over 48 h).
+    Network training uses dopri8 with 1e-10 / 1e-12 (2 m, 0.01 arcsec), which is 2-3 times
+    faster but too rough for the least squares to converge
   - Initial-state update: Gauss–Newton batch least squares on the current dynamics,
     every 100 epochs
-- Baselines: (a) best-fit two-body model, (b) best-fit model with a constant or Fourier
-  thrust, (c) EKF/UKF with process noise
+- Monte Carlo: seeds 0-39, both inputs, trained on all observations and without the last 6.
+  Initial weights use the scenario's seed. Stacked networks share the integration steps, so
+  results differ slightly from single runs
+- Stopping epoch: 20,000 as in the paper. Choosing it by the residual of the last 6
+  observations did not help the networks trained on all observations
+- Baselines: (a) best-fit two-body model, (b) best-fit model with a Fourier thrust (3
+  harmonics of the orbital period, prior 3e-8 km/s² per coefficient), (c) EKF/UKF with
+  process noise (not done)
+- Other thrusts, to test the baselines fairly: `configs/on_off.toml` (switches, repeats every
+  orbit) and `configs/other_period.toml` (period of 0.73 orbits), seeds 0-19 for networks
+- Finding: the Fourier fit beats both networks when the thrust repeats every orbit;
+  otherwise physics only predicts best. Say so wherever results are shown
 - Extensions (the contribution): Monte Carlo over many seeds, held-out observations to
   detect overfitting, J2 / solar radiation pressure / luni-solar perturbations, several
   sites. Batch scenarios with `torch.func.vmap` or stacked states
@@ -64,12 +84,17 @@ files in `notes/` if the directory exists.
 ```
 src/pinn_satellite_state/
 ├── dynamics.py    # two-body (+ optional perturbations), thrust profiles, float64
-├── observe.py     # ground site, RA/Dec, noise, daylight gaps
+├── observe.py     # ground site, RA/Dec, noise, optional night-only mask
 ├── simulate.py    # scenario from a seed and config → truth + observations
 ├── model.py       # MLP for the unmodelled acceleration; hybrid ODE right-hand side
-├── fit.py         # training loop, batch least squares for the initial state
+├── fit.py         # batch least squares for the initial state
+├── train.py       # training loop
 ├── baselines.py   # physics-only fits, filters
+├── evaluate.py    # propagation errors after the observations
 └── montecarlo.py  # batched runs, summary statistics
+configs/           # scenario settings (TOML)
+scripts/           # runs and figures, written to results/
+docs/              # figures shown in the README
 ```
 
 ## 5. Plan
@@ -88,4 +113,13 @@ src/pinn_satellite_state/
 uv sync
 uv run pytest -q
 uv run ruff check .
+uv run python scripts/plot_scenario.py --seed 0
+uv run python scripts/run_baseline.py --seeds 40
+uv run python scripts/train.py --seed 25   # about 1 h; --resume continues
+uv run python scripts/run_montecarlo.py --seeds 40 --batch 20 --held-out 0 6 --workers 4
+                                           # about 12 h; the same command continues
+uv run python scripts/make_figures.py      # banner, method and example, in docs/
+uv run python scripts/summarize.py         # after run_baseline.py and run_montecarlo.py
+# Other thrusts: --config configs/on_off.toml --out results/on_off (run_baseline.py) or
+# results/on_off/montecarlo (run_montecarlo.py); then summarize.py --results results/on_off
 ```
