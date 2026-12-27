@@ -1,3 +1,5 @@
+![pinn-satellite-state: simulated drift of geostationary satellites under 40 different thrusts](docs/banner.png)
+
 # pinn-satellite-state
 
 Unofficial PyTorch implementation of
@@ -13,20 +15,31 @@ been published; if it is, prefer it.
 and two least-squares baselines are done; filters are not.
 
 **In short:** we get errors of the same order as the paper's, but only without the time as a
-network input. With the simulated thrusts tried here, a network was never the best choice:
-when the thrust repeats every orbit, least squares with a Fourier series predicts better, and
-when it does not, no fitted thrust predicts better than ignoring the thrust.
+network input. With the simulated thrusts tried here, a network was never the best choice
+in the median: when the thrust repeats every orbit, least squares with a Fourier series
+predicts better, and when it does not, ignoring the thrust predicts better.
 
-## Goal
+## Method
 
-- Estimate the orbit of a geostationary satellite that performs an unknown, small,
-  continuous thrust, from angles-only (right ascension / declination) observations.
-- The dynamics are two-body gravity plus a small neural network that learns the
-  unmodelled acceleration. The whole trajectory is integrated and differentiated end to
-  end (neural ODE), and the network is fitted to the observation residuals.
-- Beyond the single scenario of the paper: **Monte Carlo over many thrust profiles and
-  observing geometries**, run as batched ensembles, and comparison with classical
-  baselines (best-fit physics model, filters with process noise).
+A geostationary satellite performs an unknown, small, continuous thrust. Its orbit is
+estimated from 30 right ascension / declination measurements over 48 hours. The dynamics are
+two-body gravity plus a small neural network that learns the unknown acceleration; the
+trajectory is integrated and differentiated end to end (neural ODE).
+
+![Initial state and network give a trajectory, then predicted angles, then residuals; the residuals update the network every epoch and the initial state every 100 epochs](docs/method.png)
+
+| Part | Status | Code |
+| --- | --- | --- |
+| Two-body dynamics and thrust (eqs. 1-4) | done | `dynamics.py` |
+| Perturbations such as J2 and solar radiation pressure (in eq. 4) | not done | |
+| Simulated observations and scenarios | done, with our own settings | `observe.py`, `simulate.py` |
+| Hybrid model (eq. 5) and training | done | `model.py`, `train.py` |
+| Physics-only fit | done | `fit.py`, `baselines.py` |
+| **Beyond the paper** | | |
+| Monte Carlo over thrusts, observation times and noise | done | `montecarlo.py` |
+| Network without the time as an input | done | `model.py` |
+| Fourier series for the thrust, by least squares | done | `fit.py`, `baselines.py` |
+| Filters (EKF / UKF) with process noise | not done | |
 
 ## Scenarios
 
@@ -74,6 +87,14 @@ the 10th to 90th percentile in brackets; the paper's numbers are for its one sce
   141 km). But using the same epoch for the networks trained on all observations makes it
   worse (5.1 to 9.2 km).
 
+### One example
+
+![Seed 25: true and estimated thrust during the observations, and position error of each model over the next ten days](docs/example.png)
+
+Seed 25, chosen as described above. All models recover the thrust well only out of the
+orbital plane (z). In the plane (x, y) the networks are mostly wrong. The observations hardly
+show it, but the prediction error grows afterwards.
+
 ### Is the network needed?
 
 The last row of the table fits the initial state and a Fourier series for the thrust (3
@@ -118,7 +139,20 @@ uv run python scripts/run_baseline.py --config configs/on_off.toml --out results
 uv run python scripts/run_montecarlo.py --config configs/on_off.toml \
     --out results/on_off/montecarlo --seeds 20 --held-out 0 --workers 2
 uv run python scripts/summarize.py --results results/on_off
+
+# The other figures, in docs/
+uv run python scripts/make_figures.py
 ```
+
+## Limitations
+
+- Everything is simulated, with one orbit, one telescope site and one epoch. Only the thrust,
+  the observation times and the noise change with the seed.
+- The paper does not describe its orbit, site, thrust generator or input scaling. These are
+  our choices, so a difference from the paper's numbers may come from them.
+- The truth has no perturbations (J2, Sun and Moon, solar radiation pressure).
+- Observations are taken day and night, as in the paper. A real optical telescope mostly
+  cannot observe during the day.
 
 ## Install
 

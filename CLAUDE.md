@@ -118,6 +118,7 @@ uv run python scripts/run_baseline.py --seeds 40
 uv run python scripts/train.py --seed 25   # about 1 h; --resume continues
 uv run python scripts/run_montecarlo.py --seeds 40 --batch 20 --held-out 0 6 --workers 4
                                            # about 12 h; the same command continues
+uv run python scripts/make_figures.py      # banner, method and example, in docs/
 uv run python scripts/summarize.py         # after run_baseline.py and run_montecarlo.py
 # Other thrusts: --config configs/on_off.toml --out results/on_off (run_baseline.py) or
 # results/on_off/montecarlo (run_montecarlo.py); then summarize.py --results results/on_off

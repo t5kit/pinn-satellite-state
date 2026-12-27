@@ -57,11 +57,12 @@ def table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join("| " + " | ".join(line) + " |" for line in lines)
 
 
-def early_stopping(runs: dict, full: dict, last: int) -> list[list[str]]:
+def early_stopping(runs: dict, full: dict, last: int, held_out: int) -> list[list[str]]:
     """Compare the epoch with the smallest held-out residual with the last epoch."""
     lines = []
     for inputs, by_seed in runs.items():
-        for name, source in (("6 held out", by_seed), ("all observations", full.get(inputs, {}))):
+        sources = {f"{held_out} held out": by_seed, "all observations": full.get(inputs, {})}
+        for name, source in sources.items():
             seeds = [s for s in by_seed if last in by_seed[s] and last in source.get(s, {})]
             if not seeds:
                 continue
@@ -162,7 +163,7 @@ def main() -> None:
         text += [f"## Number of scenarios, of {len(seeds)}", table(["", *COLUMNS.values()], rows)]
         plot(groups, runs_dir / "errors.png", paper)
     for held_out in sorted(k for k in runs if k):
-        lines = early_stopping(runs[held_out], full, args.epoch)
+        lines = early_stopping(runs[held_out], full, args.epoch, held_out)
         if lines:
             text += [f"## Stopping at the smallest residual of the last {held_out} observations",
                      table(["Network", "Trained on", "Error", f"At epoch {args.epoch}",
